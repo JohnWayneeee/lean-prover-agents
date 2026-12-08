@@ -45,7 +45,7 @@ class Model:
     def ask(self, role: str, payload: dict, timeout: float) -> dict:
         instructions = (ROOT / 'agents' / (role + '.md')).read_text(encoding='utf-8')
         body = json.dumps({'model': self.model, 'messages': [
-            {'role': 'system', 'content': instructions + '\nReturn only a JSON object; no markdown fences.'},
+            {'role': 'system', 'content': instructions + '\nWrite all explanations, notes and report content in English regardless of the input language. Preserve mathematical formulas literally. Return only a JSON object; no markdown fences.'},
             {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}],
             'response_format': {'type': 'json_object'}}).encode()
         req = urllib.request.Request(self.url + '/chat/completions', data=body,
@@ -71,9 +71,9 @@ class Examples:
         'test_003': 'theorem result : Claim := by\n  intro n k\n  exact Nat.choose_succ_succ n k',
     }
     TASKS = {
-        'test_001': '# Чётность суммы\n\nДля любых натуральных чисел `a` и `b`, если оба чётны, то их сумма чётна.\n',
-        'test_002': '# Гипотеза о простых числах\n\nДля любого натурального числа `n` число `n + 1` простое.\n',
-        'test_003': '# Комбинаторная лемма\n\nДля любых натуральных `n` и `k` число способов выбрать `k + 1` элементов из `n + 1` равно сумме числа способов выбрать `k` и `k + 1` элементов из `n` (тождество Паскаля).\n',
+        'test_001': '# Evenness of a sum\n\nFor all natural numbers `a` and `b`, if both are even, then their sum is even.\n',
+        'test_002': '# Prime number conjecture\n\nFor every natural number `n`, the number `n + 1` is prime.\n',
+        'test_003': "# Combinatorial lemma\n\nFor all natural numbers `n` and `k`, the number of ways to choose `k + 1` elements from `n + 1` equals the sum of the numbers of ways to choose `k` and `k + 1` elements from `n` (Pascal's identity).\n",
     }
 
     def __init__(self, task: str):

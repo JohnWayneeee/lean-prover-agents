@@ -1,3 +1,3 @@
-# Комбинаторная лемма
+# Combinatorial lemma
 
-Для любых натуральных `n` и `k` число способов выбрать `k + 1` элементов из `n + 1` равно сумме числа способов выбрать `k` и `k + 1` элементов из `n` (тождество Паскаля).
+For all natural numbers `n` and `k`, the number of ways to choose `k + 1` elements from `n + 1` equals the sum of the numbers of ways to choose `k` and `k + 1` elements from `n` (Pascal's identity).

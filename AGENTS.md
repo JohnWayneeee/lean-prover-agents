@@ -1,8 +1,9 @@
-# Правила математической проверки
+# Mathematical verification rules
 
-- Утверждение считается доказанным только после успешного `lake build`, проверки отсутствия `sorry`, `admit`, `native_decide`, новых `axiom`, `unsafe`, `implemented_by` и проверки аксиом.
-- Нельзя менять формулировку ради упрощения доказательства. Ослабление разрешено только как отдельно названная лемма или частный случай с явной пометкой в отчёте.
-- Формализация и доказательство проверяются раздельно: Critic сначала подтверждает соответствие исходной задаче.
-- Каждая попытка записывается отдельной JSON-строкой в `results/attempts.jsonl`.
-- Не выдумывать ссылки и имена лемм Mathlib; проверять их поиском и Lean.
-- При сомнении явно сообщать об этом; статус `proved` допустим только после полной проверки.
+- A claim is proved only after a successful `lake build`, a check excluding `sorry`, `admit`, `native_decide`, new `axiom`, `unsafe` and `implemented_by`, and an axiom check.
+- Do not change the claim to simplify its proof. A weakening may only appear as a separately named lemma or special case explicitly identified in the report.
+- Formalization and proof are checked separately: Critic first confirms fidelity to the original task.
+- Record every attempt as one JSON line in `results/attempts.jsonl`.
+- Do not invent references or Mathlib lemma names; check them through local search and Lean.
+- State uncertainty explicitly. Use `proved` only after complete verification.
+- Write repository artifacts and reports in English, regardless of the input language. Preserve mathematical formulas literally.

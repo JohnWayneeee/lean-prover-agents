@@ -1,3 +1,3 @@
-# Гипотеза о простых числах
+# Prime number conjecture
 
-Для любого натурального числа `n` число `n + 1` простое.
+For every natural number `n`, the number `n + 1` is prime.

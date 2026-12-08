@@ -1,6 +1,6 @@
-# Исследовательские заметки
+# Research notes
 
-Источники, не открытые и не проверенные независимо, считаются непроверенными.
+Sources not independently opened and checked are considered unverified.
 
 ## test_001
 

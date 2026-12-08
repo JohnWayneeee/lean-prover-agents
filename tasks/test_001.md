@@ -1,3 +1,3 @@
-# Чётность суммы
+# Evenness of a sum
 
-Для любых натуральных чисел `a` и `b`, если оба чётны, то их сумма чётна.
+For all natural numbers `a` and `b`, if both are even, then their sum is even.

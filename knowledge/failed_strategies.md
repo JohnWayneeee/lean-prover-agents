@@ -1,4 +1,4 @@
-# Неудачные стратегии
+# Failed strategies
 
 ## test_001
 
