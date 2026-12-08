@@ -4,11 +4,11 @@ An autonomous research, formalization, critique, counterexample search, and proo
 
 ## Installation
 
-Install Python 3.11+, Git, elan, Lean, and Lake. Lean and Mathlib versions are pinned by `lean/lean-toolchain` and `lean/lake-manifest.json`. In the `lean` directory run `lake exe cache get` and `lake build`. Create a Python environment with `python -m venv .venv`; the orchestrator uses only the standard library.
+Install Python 3.11+, Git, Codex CLI, elan, Lean, and Lake. Authenticate Codex CLI with your existing account. Lean and Mathlib versions are pinned by `lean/lean-toolchain` and `lean/lake-manifest.json`. In the `lean` directory run `lake exe cache get` and `lake build`. Create a Python environment with `python -m venv .venv`; the orchestrator uses only the standard library.
 
 ## Running a task
 
-Create `tasks/my_task.md` with a precise statement, and set `MATH_AGENT_MODEL` and `MATH_AGENT_API_KEY` (or `OPENAI_API_KEY`). `MATH_AGENT_API_URL` defaults to `https://api.openai.com/v1` and may point to a compatible endpoint supporting Chat Completions and JSON response format. Then run:
+Create `tasks/my_task.md` with a precise statement. The roles run through separate local `codex exec` processes using the CLI's existing authentication, read-only sandbox and ephemeral sessions. User CLI configuration is ignored for these role processes; shell, apps, plugins and nested agents are disabled. Set `MATH_AGENT_CODEX` only if `codex` is not on PATH; optionally set `MATH_AGENT_CODEX_MODEL` to select a model. Then run:
 
 ```sh
 python -m orchestrator run tasks/my_task.md --max-iters 40 --budget-minutes 120

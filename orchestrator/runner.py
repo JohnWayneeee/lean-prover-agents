@@ -9,11 +9,12 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,24 +50,47 @@ def record(task: str, phase: str, **data: object) -> None:
 
 class Model:
     def __init__(self, timeout: float):
-        self.key = os.getenv('MATH_AGENT_API_KEY') or os.getenv('OPENAI_API_KEY')
-        self.url = os.getenv('MATH_AGENT_API_URL', 'https://api.openai.com/v1').rstrip('/')
-        self.model = os.getenv('MATH_AGENT_MODEL')
+        self.executable = os.getenv('MATH_AGENT_CODEX') or shutil.which('codex')
+        self.model = os.getenv('MATH_AGENT_CODEX_MODEL')
         self.timeout = timeout
-        if not self.key or not self.model:
-            raise ValueError('Set MATH_AGENT_MODEL and MATH_AGENT_API_KEY (or OPENAI_API_KEY).')
+        if not self.executable:
+            raise ValueError('Codex CLI not found; install it or set MATH_AGENT_CODEX to its executable.')
 
     def ask(self, role: str, payload: dict, timeout: float) -> dict:
         instructions = (ROOT / 'agents' / (role + '.md')).read_text(encoding='utf-8')
-        body = json.dumps({'model': self.model, 'messages': [
-            {'role': 'system', 'content': instructions + '\nWrite all explanations, notes and report content in English regardless of the input language. Preserve mathematical formulas literally. Return only a JSON object; no markdown fences.'},
-            {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}],
-            'response_format': {'type': 'json_object'}}).encode()
-        req = urllib.request.Request(self.url + '/chat/completions', data=body,
-            headers={'Authorization': 'Bearer ' + self.key, 'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req, timeout=max(.1, min(self.timeout, timeout))) as response:
-            result = json.load(response)
-        value = json.loads(result['choices'][0]['message']['content'])
+        prompt = (instructions + '\nWrite all explanations, notes and report content in English regardless of the input language. '
+                  'Preserve mathematical formulas literally. Return only a JSON object; no markdown fences. '
+                  'Do not run commands, use tools, write files, or contact external services.\n\n' + json.dumps(payload, ensure_ascii=False))
+        with tempfile.TemporaryDirectory(prefix='math-agent-codex-') as temporary:
+            output = Path(temporary) / 'response.json'
+            args = [self.executable, 'exec', '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check',
+                    '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'apps', '--disable', 'plugins',
+                    '--disable', 'multi_agent', '--disable', 'multi_agent_v2',
+                    '--output-last-message', str(output)]
+            if self.model:
+                args += ['--model', self.model]
+            args.append('-')
+            options = {'start_new_session': True} if os.name != 'nt' else {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+            proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    cwd=ROOT, **options)
+            try:
+                _, stderr = proc.communicate(prompt.encode('utf-8'), timeout=max(.1, min(self.timeout, timeout)))
+            except subprocess.TimeoutExpired as exc:
+                if os.name == 'nt':
+                    subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, check=False, creationflags=subprocess.CREATE_NO_WINDOW)
+                else:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                if proc.poll() is None:
+                    proc.kill()
+                proc.communicate()
+                raise TimeoutError('Codex CLI timed out') from exc
+            if proc.returncode:
+                raise ValueError('Codex CLI failed: ' + stderr.decode('utf-8', errors='replace')[-2000:])
+            value = json.loads(output.read_text(encoding='utf-8'))
         if not isinstance(value, dict):
             raise ValueError('model returned non-object JSON')
         return value
@@ -357,7 +381,7 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
         reason = 'Iteration budget exhausted without a verified proof.'
     except (TimeoutError, concurrent.futures.TimeoutError):
         reason = 'Time budget exhausted.'
-    except (ValueError, KeyError, OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
+    except (ValueError, KeyError, OSError, json.JSONDecodeError) as exc:
         reason = f'Workflow error: {exc}'
     finally:
         if status == 'failed' and verified_lemmas:

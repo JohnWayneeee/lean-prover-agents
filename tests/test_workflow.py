@@ -1,11 +1,12 @@
 import math
 import contextlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import sys
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -154,9 +155,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(runner.run(self.task, 1, 1, True), 'proved')
         self.assertEqual(verifier.call_count, 2)
 
-    def test_normal_cli_uses_local_model_and_explicit_mock_lean_verdict(self):
-        # Exercise the actual HTTP model client and CLI with no external service.
-        requests_seen = []
+    def test_normal_cli_uses_mock_codex_and_explicit_mock_lean_verdict(self):
+        # Exercise actual subprocess invocation with a fake Codex executable.
         responses = {
             'Research the mathematical task': {'notes': 'Simple reflexivity.'},
             'Translate the entire user task': {'claim': '∀ n : ℕ, n = n'},
@@ -167,45 +167,57 @@ class WorkflowTests(unittest.TestCase):
             'Summarize only': {'notes': 'Verified with a mock verifier in this test.'},
         }
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                system = payload['messages'][0]['content']
-                role = next(key for key in responses if key in system)
-                requests_seen.append(role)
-                content = json.dumps({'choices': [{'message': {'content': json.dumps(responses[role])}}]}).encode()
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(content)))
-                self.end_headers()
-                self.wfile.write(content)
-
-            def log_message(self, *_):
-                pass
-
         source_agents = Path(runner.__file__).resolve().parents[1] / 'agents'
         shutil.copytree(source_agents, self.root / 'agents')
         task = self.root / 'tasks/fresh_task.md'
         task.write_text('Every natural number is equal to itself.\n', encoding='utf-8')
-        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        fixture = self.root / 'mock_codex.py'
+        fixture.write_text('import json, os, pathlib, sys\n'
+            f'responses = {responses!r}\n'
+            'assert "--ignore-user-config" in sys.argv and "read-only" in sys.argv\n'
+            'assert all(name in sys.argv for name in ("shell_tool", "apps", "plugins", "multi_agent_v2"))\n'
+            'prompt = sys.stdin.buffer.read().decode("utf-8")\n'
+            'role = next(key for key in responses if key in prompt)\n'
+            'with open(os.environ["MOCK_CODEX_LOG"], "a", encoding="utf-8") as log: log.write(role + "\\n")\n'
+            'pathlib.Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(json.dumps(responses[role]), encoding="utf-8")\n', encoding='utf-8')
+        if os.name == 'nt':
+            executable = self.root / 'mock_codex.cmd'
+            executable.write_text(f'@"{sys.executable}" "{fixture}" %*\n', encoding='utf-8')
+        else:
+            executable = self.root / 'mock_codex'
+            executable.write_text(f'#!{sys.executable}\n' + fixture.read_text(encoding='utf-8'), encoding='utf-8')
+            executable.chmod(0o755)
         mock_lean = {'status': 'OK', 'direction': 'proved', 'reason': '', 'axioms': []}
-        env = {'MATH_AGENT_MODEL': 'local-test-model', 'MATH_AGENT_API_KEY': 'local-test-key',
-               'MATH_AGENT_API_URL': f'http://127.0.0.1:{server.server_port}/v1'}
-        try:
-            with patch.dict(os.environ, env), patch.object(runner, 'verify', return_value=mock_lean) as verifier:
-                with contextlib.redirect_stdout(io.StringIO()) as output:
-                    code = runner.main(['run', str(task), '--max-iters', '1', '--budget-minutes', '1'])
-            self.assertEqual(code, 0)
-            self.assertEqual(output.getvalue().strip(), 'proved')
-            verifier.assert_called_once()
-            self.assertEqual(set(requests_seen), set(responses))
-            self.assertIn('Status: **proved**', (self.root / 'results/reports/fresh_task.md').read_text(encoding='utf-8'))
-        finally:
-            server.shutdown()
-            thread.join(timeout=5)
-            server.server_close()
+        log = self.root / 'calls.log'
+        env = {'MATH_AGENT_CODEX': str(executable), 'MOCK_CODEX_LOG': str(log)}
+        with patch.dict(os.environ, env), patch.object(runner, 'verify', return_value=mock_lean) as verifier:
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                code = runner.main(['run', str(task), '--max-iters', '1', '--budget-minutes', '1'])
+        self.assertEqual(code, 0)
+        self.assertEqual(output.getvalue().strip(), 'proved')
+        verifier.assert_called_once()
+        self.assertEqual(set(log.read_text(encoding='utf-8').splitlines()), set(responses))
+        self.assertIn('Status: **proved**', (self.root / 'results/reports/fresh_task.md').read_text(encoding='utf-8'))
+
+    def test_codex_timeout_kills_process_tree(self):
+        source_agents = Path(runner.__file__).resolve().parents[1] / 'agents'
+        shutil.copytree(source_agents, self.root / 'agents')
+        process = unittest.mock.Mock()
+        process.pid = 12345
+        process.poll.return_value = None
+        process.communicate.side_effect = [subprocess.TimeoutExpired('codex', 0.1), (b'', b'')]
+        with patch.dict(os.environ, {'MATH_AGENT_CODEX': 'fake_codex'}), patch.object(runner.subprocess, 'Popen', return_value=process):
+            if os.name == 'nt':
+                with patch.object(runner.subprocess, 'run') as kill_tree:
+                    with self.assertRaises(TimeoutError):
+                        runner.Model(1).ask('researcher', {'task': 'x'}, 0.1)
+                    self.assertEqual(kill_tree.call_args.args[0][:3], ['taskkill', '/PID', '12345'])
+            else:
+                with patch.object(runner.os, 'killpg') as kill_tree:
+                    with self.assertRaises(TimeoutError):
+                        runner.Model(1).ask('researcher', {'task': 'x'}, 0.1)
+                    kill_tree.assert_called_once()
+        process.kill.assert_called_once()
 
 
 if __name__ == '__main__':
