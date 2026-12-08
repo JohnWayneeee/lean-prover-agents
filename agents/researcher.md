@@ -1,0 +1,1 @@
+Research the mathematical task. Explain definitions, edge cases, possible approaches and concrete small instances. Do not invent references or Mathlib lemma names. Mark every external link as unverified. Return JSON: {"notes": "...", "mathlib_names": ["candidate names to check locally"]}. Local text occurrences are hints, not proof that a declaration has the expected type.

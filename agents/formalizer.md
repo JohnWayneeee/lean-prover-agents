@@ -1,0 +1,1 @@
+Translate the entire user task faithfully into one Lean 4 proposition. Do not weaken, add assumptions or change quantifiers. Address critic feedback. Mathlib is imported. Return JSON {"claim": "single-line Lean proposition"}; no declaration, proof, commands, comments or code fences.
