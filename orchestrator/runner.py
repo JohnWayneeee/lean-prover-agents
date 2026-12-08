@@ -247,6 +247,8 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
                 futures = [pool.submit(ask, 'prover', {**payload, 'strategy_index': i}) for i in range(count)]
                 candidates = [future.result(timeout=remaining()) for future in futures]
             for candidate in candidates:
+                if attempts >= max_iters:
+                    break
                 proof = candidate.get('proof', '')
                 strategy = str(candidate.get('strategy', 'unspecified'))
                 normalized_strategy = strategy.strip().casefold()
@@ -286,41 +288,56 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
                         lemma_claim = clean_claim(lemma.get('claim'))
                         if any(item['claim'] == lemma_claim for item in verified_lemmas):
                             continue
-                        lemma_proof = lemma.get('proof', '')
-                        if not isinstance(lemma_proof, str) or not lemma_proof.strip():
-                            continue
                         review = ask('critic', {'task': text, 'statement': statement, 'proposed_partial_lemma': lemma_claim,
                             'instruction': 'Approve only a nontrivial, explicitly relevant partial lemma useful toward the original claim.'})
                         if review.get('approved') is not True:
                             continue
+                        lemma_payload = {**payload, 'partial_lemma': lemma_claim,
+                            'instruction': 'Prove this partial lemma as Claim using a distinct approach. Return theorem result : Claim.'}
+                        lemma_count = min(3, max_iters - attempts)
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=lemma_count) as pool:
+                            futures = [pool.submit(ask, 'prover', {**lemma_payload, 'strategy_index': i}) for i in range(lemma_count)]
+                            lemma_candidates = [future.result(timeout=remaining()) for future in futures]
                         lid = f'{task}_partial_{attempts + 1}'
                         lf = ROOT / 'lean/Tasks' / lid
                         if lf.exists():
                             continue
                         lf.mkdir(parents=True)
                         ls = f'import Mathlib\n\nnamespace Tasks.{lid}\n\ndef Claim : Prop := {lemma_claim}\n\nend Tasks.{lid}\n'
-                        lp = f'import Tasks.{lid}.Statement\n\nnamespace Tasks.{lid}\n\n{lemma_proof.strip()}\n\nend Tasks.{lid}\n'
                         try:
                             (lf / 'Statement.lean').write_text(ls, encoding='utf-8', newline='\n')
-                            (lf / 'Proof.lean').write_text(lp, encoding='utf-8', newline='\n')
-                            attempts += 1
-                            # Do not let an invalid main candidate poison the partial check.
-                            main_proof = folder / 'Proof.lean'
-                            saved_candidate = main_proof.read_bytes() if main_proof.exists() else None
-                            main_proof.unlink(missing_ok=True)
-                            try:
-                                checked = verify(lid, ls, timeout=max(1, int(remaining())), lean_dir=ROOT / 'lean')
-                            finally:
-                                if saved_candidate is not None:
-                                    main_proof.write_bytes(saved_candidate)
-                            record(task, 'partial', iteration=attempts, lemma=lemma_claim, outcome=checked)
-                            if checked.get('status') == 'OK' and checked.get('direction') == 'proved':
-                                dest = ROOT / 'results/partial' / lid
-                                dest.mkdir(parents=True, exist_ok=True)
-                                (dest / 'Statement.lean').write_text(ls, encoding='utf-8')
-                                (dest / 'Proof.lean').write_text(lp, encoding='utf-8')
-                                verified_lemmas.append({'claim': lemma_claim, 'proof': lemma_proof})
-                                append(ROOT / 'knowledge/lemmas.md', f'\n- `{lid}`: verified partial lemma `{lemma_claim}`.\n')
+                            for proposal in lemma_candidates:
+                                if attempts >= max_iters:
+                                    break
+                                lemma_proof = proposal.get('proof', '')
+                                attempts += 1
+                                if not isinstance(lemma_proof, str) or not lemma_proof.strip():
+                                    record(task, 'partial', iteration=attempts, lemma=lemma_claim, error='empty proof')
+                                    continue
+                                lp = f'import Tasks.{lid}.Statement\n\nnamespace Tasks.{lid}\n\n{lemma_proof.strip()}\n\nend Tasks.{lid}\n'
+                                (lf / 'Proof.lean').write_text(lp, encoding='utf-8', newline='\n')
+                                # An invalid main proof must not poison the partial scan.
+                                main_proof = folder / 'Proof.lean'
+                                saved_candidate = main_proof.read_bytes() if main_proof.exists() else None
+                                main_proof.unlink(missing_ok=True)
+                                try:
+                                    checked = verify(lid, ls, timeout=max(1, int(remaining())), lean_dir=ROOT / 'lean')
+                                finally:
+                                    if saved_candidate is not None:
+                                        main_proof.write_bytes(saved_candidate)
+                                record(task, 'partial', iteration=attempts, lemma=lemma_claim, strategy=proposal.get('strategy', ''), outcome=checked)
+                                if checked.get('status') == 'OK' and checked.get('direction') == 'proved':
+                                    dest = ROOT / 'results/partial' / lid
+                                    dest.mkdir(parents=True, exist_ok=True)
+                                    (dest / 'Statement.lean').write_text(ls, encoding='utf-8')
+                                    (dest / 'Proof.lean').write_text(lp, encoding='utf-8')
+                                    verified_lemmas.append({'claim': lemma_claim, 'proof': lemma_proof})
+                                    append(ROOT / 'knowledge/lemmas.md', f'\n- `{lid}`: verified partial lemma `{lemma_claim}`.\n')
+                                    break
+                                if infrastructure_failure(checked):
+                                    reason = 'Verifier infrastructure failure: ' + str(checked.get('reason', ''))
+                                    status = 'partial' if verified_lemmas else 'failed'
+                                    return status
                         finally:
                             (lf / 'Statement.lean').unlink(missing_ok=True)
                             (lf / 'Proof.lean').unlink(missing_ok=True)

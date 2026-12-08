@@ -78,6 +78,8 @@ class WorkflowTests(unittest.TestCase):
         class Fixture(runner.Examples):
             def ask(self, role, payload, timeout):
                 if role == 'prover':
+                    if 'partial_lemma' in payload:
+                        return {'strategy': 'partial', 'proof': 'theorem result : Claim := by trivial'}
                     return {'strategy': 'one', 'proof': '', 'lemmas': [
                         {'claim': 'True', 'proof': 'theorem result : Claim := by trivial'}]}
                 return super().ask(role, payload, timeout)
@@ -89,6 +91,60 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(runner.run(self.task, 2, 1, True), 'partial')
         self.assertTrue((self.root / 'results/partial/test_001_partial_2/Proof.lean').exists())
         self.assertFalse((self.root / 'results/proofs/test_001.lean').exists())
+
+    def test_partial_strategies_are_parallel_bounded_and_isolated(self):
+        barrier = threading.Barrier(2, timeout=3)
+        calls = []
+        class Fixture(runner.Examples):
+            def ask(self, role, payload, timeout):
+                if role == 'prover' and 'partial_lemma' in payload:
+                    index = payload['strategy_index']
+                    barrier.wait()
+                    return {'strategy': f'lemma_{index}', 'proof':
+                        'theorem result : Claim := by sorry' if index == 0 else 'theorem result : Claim := by trivial'}
+                if role == 'prover':
+                    return {'strategy': 'main', 'proof': 'theorem result : Claim := by sorry',
+                            'lemmas': [{'claim': 'True'}]}
+                return super().ask(role, payload, timeout)
+
+        def verify(task, statement, **kwargs):
+            proof = (self.root / 'lean/Tasks' / task / 'Proof.lean').read_text(encoding='utf-8')
+            calls.append((task, proof))
+            if '_partial_' in task:
+                self.assertFalse((self.root / 'lean/Tasks/test_001/Proof.lean').exists())
+            return {'status': 'FAIL' if 'sorry' in proof else 'OK', 'direction': None if 'sorry' in proof else 'proved',
+                    'reason': 'forbidden sorry' if 'sorry' in proof else '', 'axioms': []}
+
+        with patch.object(runner, 'Examples', Fixture), patch.object(runner, 'verify', side_effect=verify):
+            self.assertEqual(runner.run(self.task, 3, 1, True), 'partial')
+        self.assertEqual(len(calls), 3)
+        self.assertIn('sorry', calls[1][1])
+        self.assertIn('trivial', calls[2][1])
+        self.assertFalse((self.root / 'lean/Tasks/test_001/Proof.lean').exists())
+
+    def test_verified_partial_is_supplied_to_next_main_search(self):
+        supplied = []
+        class Fixture(runner.Examples):
+            def ask(self, role, payload, timeout):
+                if role == 'prover' and 'partial_lemma' in payload:
+                    return {'strategy': 'partial', 'proof': 'theorem result : Claim := by trivial'}
+                if role == 'prover':
+                    if payload.get('verified_partial_lemmas'):
+                        supplied.extend(payload['verified_partial_lemmas'])
+                        return {'strategy': 'using_partial', 'proof': 'theorem result : Claim := by trivial'}
+                    return {'strategy': f"main_{payload['strategy_index']}", 'proof': 'theorem result : Claim := by sorry',
+                            'lemmas': [{'claim': 'True'}]}
+                return super().ask(role, payload, timeout)
+
+        def verify(task, statement, **kwargs):
+            proof = (self.root / 'lean/Tasks' / task / 'Proof.lean').read_text(encoding='utf-8')
+            return {'status': 'FAIL' if 'sorry' in proof else 'OK', 'direction': None if 'sorry' in proof else 'proved',
+                    'reason': 'forbidden sorry' if 'sorry' in proof else '', 'axioms': []}
+
+        with patch.object(runner, 'Examples', Fixture), patch.object(runner, 'verify', side_effect=verify):
+            self.assertEqual(runner.run(self.task, 5, 1, True), 'proved')
+        self.assertEqual(supplied[0]['claim'], 'True')
+        self.assertIn('trivial', supplied[0]['proof'])
 
     def test_infrastructure_failure_does_not_poison_next_run(self):
         fail = {'status': 'FAIL', 'reason': 'lake not found', 'direction': None}
