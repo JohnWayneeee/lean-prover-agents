@@ -1,0 +1,7 @@
+.venv/
+.elan/
+lean/.lake/
+__pycache__/
+*.py[cod]
+elan-init.exe
+elan-init.zip
