@@ -1,6 +1,6 @@
 # test_001
 
-Status: **failed**
+Status: **proved**
 
 Mode: offline example
 
@@ -19,14 +19,26 @@ end Tasks.test_001
 
 ## Result and limitations
 
-Iteration budget exhausted without a verified proof.
+Direct proof.
 
-Verifier: FAIL — lake not found
+Verifier: OK — 
 
-Axioms: not established
+Axioms: propext
 
-Attempts: 2; budget: 3.0 minutes.
+## Proof structure
+
+```lean
+theorem result : Claim := by
+  intro a b ha hb
+  exact ha.add hb
+```
+
+Key tactics or lemma applications: exact ha.add hb.
+
+Attempts: 1; budget: 15.0 minutes.
+
+Verified partial lemmas: none.
 
 ## Remaining work
 
-Inspect the critic and verifier output in results/attempts.jsonl; refine the formalization or proof.
+None for the verified claim.
