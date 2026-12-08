@@ -28,9 +28,23 @@ def append(path: Path, text: str) -> None:
         f.write(text)
 
 
+def redact(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: redact(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact(item) for item in value]
+    if isinstance(value, str):
+        for path, replacement in ((str(ROOT), '<PROJECT_ROOT>'), (os.path.expanduser('~'), '<USER_HOME>')):
+            for variant in (path, path.replace('\\', '/')):
+                if variant and variant not in ('/', '\\'):
+                    value = re.sub(re.escape(variant), lambda _: replacement, value, flags=re.IGNORECASE)
+        return value
+    return value
+
+
 def record(task: str, phase: str, **data: object) -> None:
-    append(ROOT / 'results/attempts.jsonl', json.dumps({'time': datetime.now(timezone.utc).isoformat(),
-        'task': task, 'phase': phase, **data}, ensure_ascii=False) + '\n')
+    append(ROOT / 'results/attempts.jsonl', json.dumps(redact({'time': datetime.now(timezone.utc).isoformat(),
+        'task': task, 'phase': phase, **data}), ensure_ascii=False) + '\n')
 
 
 class Model:
@@ -115,8 +129,8 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
     started = time.monotonic()
     deadline = started + budget_minutes * 60
     task = path.stem
-    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', task):
-        raise ValueError('task id must be a Lean identifier (letters, digits, underscore)')
+    if not re.fullmatch(r'[a-z][a-z0-9_]*', task):
+        raise ValueError('task id must start with a lowercase ASCII letter and contain only lowercase letters, digits and underscores')
     text = path.read_text(encoding='utf-8')
     model = Examples(task) if example else Model(timeout=120)
     if example and text.replace('\r\n', '\n') != Examples.TASKS[task]:
@@ -128,6 +142,7 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
     feedback = ''
     attempts = 0
     failed: list[str] = []
+    verified_proof = ''
     verified_lemmas: list[dict[str, str]] = []
     tried_strategies: set[str] = set()
     no_progress = 0
@@ -214,6 +229,7 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
         if isinstance(candidate, str) and candidate.strip() and attempts < max_iters:
             result = check(candidate, 'counterexample')
             if result.get('status') == 'OK' and result.get('direction') == 'disproved':
+                verified_proof = candidate
                 status, reason = 'disproved', str(counter.get('observation', ''))
                 return status
             if infrastructure_failure(result):
@@ -252,12 +268,13 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
                 else:
                     result = check(proof, strategy)
                     if result.get('status') == 'OK' and result.get('direction') in ('proved', 'disproved'):
+                        verified_proof = proof
                         status, reason = result['direction'], str(candidate.get('explanation', ''))
                         return status
                     if infrastructure_failure(result):
                         reason = 'Verifier infrastructure failure: ' + str(result.get('reason', ''))
                         return status
-                    failed.append(strategy + ': ' + str(result.get('reason', 'verification failed')) + '\n' + str(result.get('output', ''))[-4000:])
+                    failed.append(str(redact(strategy + ': ' + str(result.get('reason', 'verification failed')) + '\n' + str(result.get('output', ''))[-4000:])))
                 lemmas_before = len(verified_lemmas)
                 proposed_lemmas = candidate.get('lemmas', [])
                 if not isinstance(proposed_lemmas, list):
@@ -339,10 +356,15 @@ def _run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> st
             archive = ROOT / 'results/history' / task
             archive.mkdir(parents=True, exist_ok=True)
             (archive / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.md')).write_bytes(report.read_bytes())
+        reason = str(redact(reason))
+        key_steps = re.findall(r'(?m)^\s*(exact\s+[^\n]+|norm_num\b[^\n]*|omega\b[^\n]*|simp\b[^\n]*|aesop\b[^\n]*|decide\b[^\n]*|ring\b[^\n]*)', verified_proof)
+        axiom_text = ', '.join(result.get('axioms', [])) or ('none' if result.get('status') == 'OK' else 'not established')
         report.write_text(f'# {task}\n\nStatus: **{status}**\n\nMode: {"offline example" if example else "model"}\n\n'
             f'## Formalization\n\n```lean\n{statement}\n```\n\n## Result and limitations\n\n{reason}\n\n'
-            f'Verifier: {result.get("status", "not run")} — {result.get("reason", "")}\n\n'
-            f'Axioms: {", ".join(result.get("axioms", [])) or "not established"}\n\n'
+            f'Verifier: {result.get("status", "not run")} — {redact(result.get("reason", ""))}\n\n'
+            f'Axioms: {axiom_text}\n\n'
+            f'## Proof structure\n\n{("```lean" + chr(10) + verified_proof + chr(10) + "```") if verified_proof else "No complete verified proof."}\n\n'
+            f'Key tactics or lemma applications: {"; ".join(key_steps) if key_steps else "not identified"}.\n\n'
             f'Attempts: {attempts}; budget: {budget_minutes} minutes.\n\nVerified partial lemmas: {"; ".join(item["claim"] for item in verified_lemmas) or "none"}.\n\n'
             f'## Remaining work\n\n{"None for the verified claim." if status in ("proved", "disproved") else "Inspect the critic and verifier output in results/attempts.jsonl; refine the formalization or proof."}\n', encoding='utf-8')
         if failed:
@@ -367,7 +389,7 @@ def run(path: Path, max_iters: int, budget_minutes: float, example: bool) -> str
     if max_iters < 1 or not math.isfinite(budget_minutes) or budget_minutes <= 0:
         raise ValueError('budgets must be positive and finite')
     task = path.stem
-    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', task):
+    if not re.fullmatch(r'[a-z][a-z0-9_]*', task):
         raise ValueError('invalid task id')
     locks = ROOT / 'results/locks'
     locks.mkdir(parents=True, exist_ok=True)

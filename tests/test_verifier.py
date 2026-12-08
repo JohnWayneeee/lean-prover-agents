@@ -97,7 +97,7 @@ class VerifierTests(unittest.TestCase):
 
     def test_cli_json_works_with_legacy_console_encoding(self):
         env = os.environ.copy(); env['PYTHONIOENCODING'] = 'cp1252'
-        process = subprocess.run([sys.executable, '-m', 'scripts.verifier', 'test_001', '--statement', 'несуществующий-файл'], capture_output=True, env=env)
+        process = subprocess.run([sys.executable, '-m', 'scripts.verifier', 'test_001', '--statement', '\u043d\u0435\u0441\u0443\u0449\u0435\u0441\u0442\u0432\u0443\u044e\u0449\u0438\u0439-\u0444\u0430\u0439\u043b'], capture_output=True, env=env)
         self.assertEqual(process.returncode, 1)
         self.assertIn(b'"status": "FAIL"', process.stdout)
 

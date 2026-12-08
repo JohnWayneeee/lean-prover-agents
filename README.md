@@ -14,7 +14,7 @@ Create `tasks/my_task.md` with a precise statement, and set `MATH_AGENT_MODEL` a
 python -m orchestrator run tasks/my_task.md --max-iters 40 --budget-minutes 120
 ```
 
-The file stem must be a Lean identifier: ASCII letters, digits and underscores, beginning with a letter. Tasks may be written in any language; saved explanations and reports are requested in English, with mathematical formulas preserved. Deterministic offline examples do not call a model but still require Lean verification:
+The file stem must begin with a lowercase ASCII letter and contain only lowercase ASCII letters, digits and underscores. Tasks may be written in any language; saved explanations and reports are requested in English, with mathematical formulas preserved. Deterministic offline examples do not call a model but still require Lean verification:
 
 ```sh
 python -m orchestrator run tasks/test_001.md --example

@@ -42,6 +42,20 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(runner.run(self.task, 1, 1, True), 'proved')
         self.assertTrue((self.root / 'results/formalizations/test_001.lean').exists())
         self.assertTrue((self.root / 'results/proofs/test_001.lean').exists())
+        report = (self.root / 'results/reports/test_001.md').read_text(encoding='utf-8')
+        self.assertIn('Axioms: none', report)
+        self.assertIn('## Proof structure', report)
+        self.assertIn('exact ha.add hb', report)
+
+    def test_uppercase_task_id_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'invalid task id'):
+            runner.run(self.root / 'tasks/Test_001.md', 1, 1, True)
+
+    def test_record_redacts_local_paths(self):
+        runner.record('test_001', 'verify', outcome={'output': str(self.root / 'lean' / 'Proof.lean')})
+        contents = (self.root / 'results/attempts.jsonl').read_text(encoding='utf-8')
+        self.assertNotIn(str(self.root), contents)
+        self.assertIn('<PROJECT_ROOT>', contents)
 
     def test_finite_budget_and_lock(self):
         for value in (0, math.nan, math.inf):
