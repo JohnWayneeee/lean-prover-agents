@@ -1,6 +1,13 @@
 import math
+import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -90,6 +97,59 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(runner.run(self.task, 1, 1, True), 'failed')
             self.assertEqual(runner.run(self.task, 1, 1, True), 'proved')
         self.assertEqual(verifier.call_count, 2)
+
+    def test_normal_cli_uses_local_model_and_explicit_mock_lean_verdict(self):
+        # Exercise the actual HTTP model client and CLI with no external service.
+        requests_seen = []
+        responses = {
+            'Research the mathematical task': {'notes': 'Simple reflexivity.'},
+            'Translate the entire user task': {'claim': '∀ n : ℕ, n = n'},
+            'Independently compare': {'approved': True, 'feedback': 'Faithful.'},
+            'Search small cases': {'observation': 'No witness.', 'proof': '', 'search_spec': None},
+            'Find a complete proof': {'strategy': 'reflexivity', 'explanation': 'Reflexivity.',
+                                      'proof': 'theorem result : Claim := by\n  intro n\n  rfl', 'lemmas': []},
+            'Summarize only': {'notes': 'Verified with a mock verifier in this test.'},
+        }
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                system = payload['messages'][0]['content']
+                role = next(key for key in responses if key in system)
+                requests_seen.append(role)
+                content = json.dumps({'choices': [{'message': {'content': json.dumps(responses[role])}}]}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
+            def log_message(self, *_):
+                pass
+
+        source_agents = Path(runner.__file__).resolve().parents[1] / 'agents'
+        shutil.copytree(source_agents, self.root / 'agents')
+        task = self.root / 'tasks/fresh_task.md'
+        task.write_text('Every natural number is equal to itself.\n', encoding='utf-8')
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        mock_lean = {'status': 'OK', 'direction': 'proved', 'reason': '', 'axioms': []}
+        env = {'MATH_AGENT_MODEL': 'local-test-model', 'MATH_AGENT_API_KEY': 'local-test-key',
+               'MATH_AGENT_API_URL': f'http://127.0.0.1:{server.server_port}/v1'}
+        try:
+            with patch.dict(os.environ, env), patch.object(runner, 'verify', return_value=mock_lean) as verifier:
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    code = runner.main(['run', str(task), '--max-iters', '1', '--budget-minutes', '1'])
+            self.assertEqual(code, 0)
+            self.assertEqual(output.getvalue().strip(), 'proved')
+            verifier.assert_called_once()
+            self.assertEqual(set(requests_seen), set(responses))
+            self.assertIn('Status: **proved**', (self.root / 'results/reports/fresh_task.md').read_text(encoding='utf-8'))
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            server.server_close()
 
 
 if __name__ == '__main__':
