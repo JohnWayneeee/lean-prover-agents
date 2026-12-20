@@ -1,6 +1,10 @@
-# math-agent-lab
+# Lean Prover Agents
 
-An autonomous research, formalization, critique, counterexample search, and proof workflow checked with Lean 4 and Mathlib. The status `proved` or `disproved` requires successful verification. Critic is a model assessment, not a formal proof that the translation matches the original task.
+English | [Русский](README.ru.md)
+
+Unfinished research prototype, also called `math-agent-lab`. It runs an autonomous research, formalization, critique, counterexample search, and proof workflow checked with Lean 4 and Mathlib. The status `proved` or `disproved` requires successful verification. Critic is a model assessment, not a formal proof that the translation matches the original task.
+
+Roles talk to the local **Codex CLI** through `codex exec`. The Python entry point is `python -m orchestrator`. The files in `scripts/` are verification helpers and thin wrappers around that CLI.
 
 ## Installation
 
@@ -27,3 +31,7 @@ Attempts are saved in `results/attempts.jsonl`, reports in `results/reports/<id>
 Run the Python tests with `python -m unittest discover -s tests -v`. These tests use mocks and do not replace actual Lean runs. Verify a completed result with `python -m scripts.verifier <id> --statement results/formalizations/<id>.lean`.
 
 Generated Python and shell code is not executed. Lean is itself an extensible language with metaprogramming, and the verifier's restrictive static filter is not an OS sandbox. For an untrusted model, run the entire project inside a separate container or virtual machine without access to host secrets, network, or files. A mathematician should review the formalization before relying on a result.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -5,3 +5,7 @@ __pycache__/
 *.py[cod]
 elan-init.exe
 elan-init.zip
+results/locks/
+.env
+.env.*
+
